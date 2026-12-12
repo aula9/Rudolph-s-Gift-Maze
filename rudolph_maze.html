@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Rudolph Maze — Gifts Edition</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:#0b1220;color:#e8eef8;overflow:hidden;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif}
+body{display:flex;justify-content:center;align-items:center;touch-action:none}
+.app{height:100vh;max-width:100vw;padding:10px;display:flex;flex-direction:column}
+.topbar{display:flex;align-items:center;height:32px;margin-bottom:8px}
+.title{color:#ffc93c;font-size:16px;font-weight:800;letter-spacing:.5px}
+.subtitle{color:#8494b4;font-size:10px;margin-left:10px}
+.main{flex:1;min-height:0;display:flex;gap:10px}
+#maze{height:100%;width:auto;aspect-ratio:1/1;background:#0d1526;border-radius:12px;display:block;box-shadow:0 10px 40px rgba(0,0,0,.6);cursor:grab}
+.side{width:230px;display:flex;flex-direction:column;gap:8px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.stat{background:#18233b;border-radius:10px;padding:8px 6px;text-align:center}
+.stat label{display:block;color:#8494b4;font-size:9px;font-weight:800;letter-spacing:.6px}
+.stat b{color:#ffc93c;font-size:17px;font-family:'Courier New',monospace}
+.stat.gifts b{color:#f4a261}.stat.gifts b.done{color:#2ec4b6}
+.msg{background:#131d33;border-radius:10px;padding:10px 12px;font-size:11px;font-weight:700;min-height:56px;line-height:1.45;transition:background .2s}
+.msg.win{background:#0f3b34;color:#2ec4b6}.msg.perfect{background:#3d2a06;color:#ffc93c}.msg.info{background:#1a2740;color:#4cc9f0}
+.dpad{flex:1;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);gap:6px;min-height:150px}
+.dbtn{background:#18233b;color:#e8eef8;border:none;border-radius:12px;font-size:22px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:.08s;box-shadow:0 4px 0 #0a1020}
+.dbtn:active{transform:translateY(2px);box-shadow:0 2px 0 #0a1020;background:#27334d}
+.dbtn-up{grid-column:2;grid-row:1}.dbtn-left{grid-column:1;grid-row:2}
+.dbtn-mid{grid-column:2;grid-row:2;background:#ffc93c;color:#20180a;font-size:20px}
+.dbtn-right{grid-column:3;grid-row:2}.dbtn-down{grid-column:2;grid-row:3}
+.hint{color:#4b5a7a;font-size:9px;text-align:center;font-family:'Courier New',monospace}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar"><span class="title">🦌 RUDOLPH MAZE</span><span class="subtitle">collect gifts · reach Rudolph</span></div>
+  <div class="main">
+    <canvas id="maze" width="480" height="480"></canvas>
+    <div class="side">
+      <div class="stats">
+        <div class="stat"><label>LEVEL</label><b id="level">1</b></div>
+        <div class="stat"><label>STEPS</label><b id="steps">0</b></div>
+        <div class="stat gifts"><label>GIFTS</label><b id="gifts">0/2</b></div>
+        <div class="stat"><label>TIME</label><b id="time">0.0</b></div>
+      </div>
+      <div class="msg" id="msg">Collect all gifts, then reach Rudolph.</div>
+      <div class="dpad">
+        <button class="dbtn dbtn-up" data-dir="up">▲</button>
+        <button class="dbtn dbtn-left" data-dir="left">◀</button>
+        <button class="dbtn dbtn-mid" data-dir="reset">↻</button>
+        <button class="dbtn dbtn-right" data-dir="right">▶</button>
+        <button class="dbtn dbtn-down" data-dir="down">▼</button>
+      </div>
+      <div class="hint">R = restart · Esc = mute</div>
+    </div>
+  </div>
+</div>
+<script>
+const canvas=document.getElementById('maze'),ctx=canvas.getContext('2d'),W=canvas.width,H=canvas.height;
+const $=id=>document.getElementById(id);
+const C={BG:'#0d1526',WALL:'#4cc9f0',GOAL:'rgba(255,201,60,0.14)',TRAIL:'rgba(76,201,240,0.10)',GOLD:'#ffc93c',GREEN:'#2ec4b6'};
+const state={level:1,cols:7,rows:7,cs:60,ox:0,oy:0,maze:[],santa:{x:0,y:0},goal:{x:6,y:6},gifts:[],total:0,got:0,
+  steps:0,start:0,elapsed:0,status:'ready',trail:[],confetti:[],fw:[],nose:0,last:0,muted:false};
+
+/* ---------- best times (the missing functions) ---------- */
+function loadBest(level){try{const v=localStorage.getItem('rudolph_best_'+level);return v===null?null:parseFloat(v)}catch(e){return null}}
+function saveBest(level,t){try{localStorage.setItem('rudolph_best_'+level,String(t))}catch(e){}}
+
+/* ---------- audio ---------- */
+const AudioFX=(()=>{let a=null;
+function ac(){if(state.muted)return null;if(!a){try{a=new(window.AudioContext||window.webkitAudioContext)()}catch(e){return null}}
+  if(a.state==='suspended')a.resume().catch(()=>{});return a}
+function tone(f,d,type='sine',v=.15,dl=0){const c=ac();if(!c)return;try{const t0=c.currentTime+dl,o=c.createOscillator(),g=c.createGain();
+  o.type=type;o.frequency.value=f;g.gain.setValueAtTime(1e-4,t0);g.gain.exponentialRampToValueAtTime(v,t0+.012);
+  g.gain.exponentialRampToValueAtTime(1e-4,t0+d);o.connect(g).connect(c.destination);o.start(t0);o.stop(t0+d+.05)}catch(e){}}
+const seq=(l,type,v)=>l.forEach(([f,d,dl])=>tone(f,d,type,v,dl));
+return{step(){tone(260+Math.random()*60,.035,'square',.05)},bump(){tone(110,.09,'square',.09)},
+  gift(){seq([[880,.07,0],[1174.7,.09,.07],[1568,.12,.15]],'sine',.13)},
+  winPerfect(){seq([[392,.14,0],[523.25,.14,.13],[659.25,.14,.26],[783.99,.2,.39],[1046.5,.55,.55]],'triangle',.2);tone(1318.51,.6,'sine',.16,.75)},
+  winSmall(){seq([[523.25,.14,0],[659.25,.14,.13],[783.99,.3,.26]],'triangle',.18)},
+  firework(){tone(160+Math.random()*80,.05,'sawtooth',.05);tone(90,.15,'square',.04,.02)},
+  level(){tone(523.25,.1,'sine',.14);tone(783.99,.16,'sine',.14,.1)}}})();
+
+/* ---------- maze generation ---------- */
+function generateMaze(cols,rows){
+  const g=[];for(let y=0;y<rows;y++){const r=[];for(let x=0;x<cols;x++)r.push({n:true,s:true,e:true,w:true,v:false});g.push(r)}
+  const st=[[0,0]];g[0][0].v=true;
+  const dirs=[[0,-1,'n','s'],[1,0,'e','w'],[0,1,'s','n'],[-1,0,'w','e']];
+  while(st.length){
+    const [cx,cy]=st[st.length-1],nb=[];
+    for(const [dx,dy,w,o] of dirs){const nx=cx+dx,ny=cy+dy;if(nx>=0&&nx<cols&&ny>=0&&ny<rows&&!g[ny][nx].v)nb.push([nx,ny,w,o])}
+    if(nb.length){const [nx,ny,w,o]=nb[Math.floor(Math.random()*nb.length)];g[cy][cx][w]=false;g[ny][nx][o]=false;g[ny][nx].v=true;st.push([nx,ny])}
+    else st.pop();
+  }
+  for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
+    if(x<cols-1&&g[y][x].e&&Math.random()<.1){g[y][x].e=false;g[y][x+1].w=false}
+    if(y<rows-1&&g[y][x].s&&Math.random()<.1){g[y][x].s=false;g[y+1][x].n=false}
+  }
+  return g;
+}
+
+/* ---------- levels ---------- */
+function spawnGifts(cols,rows,count,excl){
+  const pool=[];for(let y=0;y<rows;y++)for(let x=0;x<cols;x++)if(!excl.some(e=>e.x===x&&e.y===y))pool.push({x,y});
+  for(let i=pool.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[pool[i],pool[j]]=[pool[j],pool[i]]}
+  return pool.slice(0,count).map(p=>({x:p.x,y:p.y,collected:false}));
+}
+function startLevel(level){
+  state.level=level;state.cols=state.rows=Math.min(13,7+(level-1)*2);
+  state.maze=generateMaze(state.cols,state.rows);
+  state.santa={x:0,y:0};state.goal={x:state.cols-1,y:state.rows-1};
+  state.gifts=spawnGifts(state.cols,state.rows,Math.min(6,level+1),[state.santa,state.goal]);
+  state.total=state.gifts.length;state.got=0;state.steps=0;state.elapsed=0;state.status='ready';
+  state.trail=[{x:0,y:0}];state.confetti=[];state.fw=[];state.nose=0;
+  state.cs=Math.floor(Math.min((W-28)/state.cols,(H-28)/state.rows));
+  state.ox=(W-state.cols*state.cs)/2;state.oy=(H-state.rows*state.cs)/2;
+  $('level').textContent=level;$('steps').textContent='0';$('time').textContent='0.0';
+  updateGifts();setMsg(`Collect ${state.total} gifts, then reach Rudolph.`,'');
+}
+function updateGifts(){const e=$('gifts');e.textContent=`${state.got}/${state.total}`;e.classList.toggle('done',state.got===state.total)}
+function setMsg(t,c){const e=$('msg');e.textContent=t;e.className='msg'+(c?' '+c:'')}
+
+/* ---------- movement ---------- */
+function tryMove(dx,dy){
+  if(state.status==='won')return;
+  if(state.status==='ready'){state.status='playing';state.start=performance.now()}
+  const nx=state.santa.x+dx,ny=state.santa.y+dy;
+  if(nx<0||nx>=state.cols||ny<0||ny>=state.rows)return;
+  const c=state.maze[state.santa.y][state.santa.x];
+  if((dx===-1&&c.w)||(dx===1&&c.e)||(dy===-1&&c.n)||(dy===1&&c.s)){AudioFX.bump();return}
+  state.santa.x=nx;state.santa.y=ny;state.steps++;
+  state.trail.push({x:nx,y:ny});if(state.trail.length>200)state.trail.shift();
+  $('steps').textContent=state.steps;AudioFX.step();
+  const g=state.gifts.find(g=>!g.collected&&g.x===nx&&g.y===ny);
+  if(g){g.collected=true;state.got++;updateGifts();AudioFX.gift();
+    spawnFirework(state.ox+nx*state.cs+state.cs/2,state.oy+ny*state.cs+state.cs/2,14);
+    if(state.got===state.total)setMsg('All gifts collected! Now reach Rudolph! 🦌','info')}
+  if(nx===state.goal.x&&ny===state.goal.y)winGame();
+}
+function winGame(){
+  state.status='won';state.elapsed=(performance.now()-state.start)/1000;
+  const perfect=state.got===state.total;spawnConfetti();
+  for(let i=0;i<(perfect?8:3);i++)setTimeout(()=>{
+    spawnFirework(W/2+(Math.random()-.5)*W*.6,H/2+(Math.random()-.5)*H*.4,32);AudioFX.firework()},i*220);
+  if(perfect){
+    AudioFX.winPerfect();
+    const prev=loadBest(state.level),isBest=prev===null||state.elapsed<prev;
+    if(isBest)saveBest(state.level,state.elapsed);
+    setMsg((isBest?'🏆 New best! ':'✨ ')+`Perfect! Level ${state.level} cleared with all ${state.total} gifts in ${state.elapsed.toFixed(1)}s. Press ↻ or R for the next level.`,'perfect');
+  }else{
+    AudioFX.winSmall();const m=state.total-state.got;
+    setMsg(`You reached Rudolph! But ${m} gift${m>1?'s':''} still in the maze. Collect all ${state.total} for the perfect ending.`,'win');
+  }
+}
+
+/* ---------- particles ---------- */
+const PCOL=['#ffc93c','#ef476f','#2ec4b6','#4cc9f0','#f4a261'];
+function spawnConfetti(){for(let i=0;i<90;i++)state.confetti.push({x:W/2+(Math.random()-.5)*140,y:H/2+(Math.random()-.5)*90,
+  vx:(Math.random()-.5)*9,vy:(Math.random()-.5)*9-3,size:3+Math.random()*4,color:PCOL[Math.floor(Math.random()*5)],life:1.8+Math.random()*1.2,age:0})}
+function spawnFirework(x,y,n=30){const base=[...PCOL,'#fff'][Math.floor(Math.random()*6)];
+  for(let i=0;i<n;i++){const a=i/n*Math.PI*2+Math.random()*.3,s=60+Math.random()*140;
+    state.fw.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,color:Math.random()<.3?'#fff':base,life:.8+Math.random()*.6,age:0,size:2+Math.random()*2})}}
+function updateParticles(dt){
+  for(let i=state.confetti.length-1;i>=0;i--){const p=state.confetti[i];
+    p.x+=p.vx*dt*60;p.y+=p.vy*dt*60;p.vy+=14*dt;p.age+=dt;if(p.age>p.life)state.confetti.splice(i,1)}
+  for(let i=state.fw.length-1;i>=0;i--){const p=state.fw[i];
+    p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=60*dt;p.vx*=.985;p.age+=dt;if(p.age>p.life)state.fw.splice(i,1)}
+}
+
+/* ---------- sprites ---------- */
+const circ=(x,y,r)=>{ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill()};
+function drawSanta(cx,cy,r){
+  ctx.fillStyle='#d62828';circ(cx,cy+r*.45,r*.62);
+  ctx.fillStyle='#ffd9b3';circ(cx,cy-r*.05,r*.5);
+  ctx.fillStyle='#fff';ctx.beginPath();ctx.ellipse(cx,cy+r*.45,r*.48,r*.34,0,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#d62828';ctx.beginPath();ctx.moveTo(cx-r*.55,cy-r*.25);ctx.lineTo(cx+r*.55,cy-r*.25);ctx.lineTo(cx+r*.15,cy-r*1.05);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#fff';ctx.fillRect(cx-r*.6,cy-r*.3,r*1.2,r*.16);circ(cx+r*.18,cy-r*1.02,r*.16);
+  ctx.fillStyle='#1a1a1a';circ(cx-r*.18,cy-r*.1,r*.07);circ(cx+r*.18,cy-r*.1,r*.07);
+}
+function proximity(){const d=Math.abs(state.santa.x-state.goal.x)+Math.abs(state.santa.y-state.goal.y);
+  return 1-Math.min(1,d/Math.max(1,state.cols+state.rows-2))}
+function drawRudolph(cx,cy,r){
+  ctx.strokeStyle='#8b5a2b';ctx.lineWidth=Math.max(2,r*.14);ctx.lineCap='round';ctx.beginPath();
+  for(const s of[-1,1]){ctx.moveTo(cx+s*r*.3,cy-r*.45);ctx.lineTo(cx+s*r*.55,cy-r*1.05);ctx.moveTo(cx+s*r*.55,cy-r*.85);ctx.lineTo(cx+s*r*.85,cy-r*.95)}
+  ctx.stroke();
+  ctx.fillStyle='#8b5a2b';circ(cx,cy,r*.7);
+  ctx.beginPath();ctx.ellipse(cx-r*.65,cy-r*.3,r*.22,r*.12,Math.PI/4,0,Math.PI*2);ctx.ellipse(cx+r*.65,cy-r*.3,r*.22,r*.12,-Math.PI/4,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#111';circ(cx-r*.25,cy-r*.1,r*.1);circ(cx+r*.25,cy-r*.1,r*.1);
+  const won=state.status==='won',all=state.got===state.total&&state.total>0,prox=proximity();
+  const pulse=.55+.45*Math.sin(state.nose*Math.PI*2),base=all?.75:.35+.45*prox;
+  const glow=won?1:Math.min(1,base*(.7+.3*pulse)),nr=r*(won||all?.3:.2+.06*prox);
+  const g=ctx.createRadialGradient(cx,cy+r*.22,0,cx,cy+r*.22,r*1.05);
+  g.addColorStop(0,`rgba(255,70,70,${glow})`);g.addColorStop(.6,`rgba(255,70,70,${glow*.35})`);g.addColorStop(1,'rgba(255,70,70,0)');
+  ctx.fillStyle=g;circ(cx,cy+r*.22,r*1.05);
+  ctx.fillStyle=all?'#ff2020':'#ff3333';circ(cx,cy+r*.22,nr);
+  ctx.fillStyle='rgba(255,220,220,0.75)';circ(cx-nr*.3,cy+r*.15,nr*.3);
+}
+function drawGift(cx,cy,cs){
+  const w=cs*.55*.9,h=w;
+  ctx.fillStyle='rgba(0,0,0,0.35)';ctx.beginPath();ctx.ellipse(cx,cy+h*.55,w*.55,h*.18,0,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#d62828';ctx.fillRect(cx-w/2,cy-h/2,w,h);
+  ctx.strokeStyle='#8d1010';ctx.lineWidth=1.5;ctx.strokeRect(cx-w/2,cy-h/2,w,h);
+  ctx.fillStyle='#ffc93c';ctx.fillRect(cx-w*.09,cy-h/2,w*.18,h);ctx.fillRect(cx-w/2,cy-h*.09,w,h*.18);
+  ctx.beginPath();ctx.arc(cx-w*.14,cy-h/2-h*.06,w*.11,0,Math.PI*2);ctx.arc(cx+w*.14,cy-h/2-h*.06,w*.11,0,Math.PI*2);ctx.fill();
+}
+
+/* ---------- rendering ---------- */
+function draw(){
+  ctx.fillStyle=C.BG;ctx.fillRect(0,0,W,H);
+  const cs=state.cs,ox=state.ox,oy=state.oy;
+  ctx.fillStyle=C.TRAIL;for(const t of state.trail)ctx.fillRect(ox+t.x*cs+2,oy+t.y*cs+2,cs-4,cs-4);
+  ctx.fillStyle=C.GOAL;ctx.fillRect(ox+state.goal.x*cs,oy+state.goal.y*cs,cs,cs);
+  ctx.strokeStyle=C.WALL;ctx.lineWidth=Math.max(2,cs*.06);ctx.lineCap='round';
+  for(let y=0;y<state.rows;y++)for(let x=0;x<state.cols;x++){
+    const c=state.maze[y][x],px=ox+x*cs,py=oy+y*cs;ctx.beginPath();
+    if(c.n){ctx.moveTo(px,py);ctx.lineTo(px+cs,py)}
+    if(c.s){ctx.moveTo(px,py+cs);ctx.lineTo(px+cs,py+cs)}
+    if(c.w){ctx.moveTo(px,py);ctx.lineTo(px,py+cs)}
+    if(c.e){ctx.moveTo(px+cs,py);ctx.lineTo(px+cs,py+cs)}
+    ctx.stroke();
+  }
+  for(const g of state.gifts)if(!g.collected)drawGift(ox+g.x*cs+cs/2,oy+g.y*cs+cs/2,cs);
+  drawRudolph(ox+state.goal.x*cs+cs/2,oy+state.goal.y*cs+cs/2,cs*.38);
+  drawSanta(ox+state.santa.x*cs+cs/2,oy+state.santa.y*cs+cs/2,cs*.36);
+  for(const p of state.confetti){ctx.globalAlpha=Math.max(0,1-p.age/p.life);ctx.fillStyle=p.color;ctx.fillRect(p.x-p.size/2,p.y-p.size/2,p.size,p.size)}
+  for(const p of state.fw){ctx.globalAlpha=Math.max(0,1-p.age/p.life);ctx.fillStyle=p.color;circ(p.x,p.y,p.size)}
+  ctx.globalAlpha=1;
+  if(state.status==='won'){
+    const perfect=state.got===state.total;
+    ctx.fillStyle=perfect?'rgba(61,42,6,0.78)':'rgba(11,18,32,0.62)';ctx.fillRect(0,H/2-48,W,96);
+    ctx.fillStyle=C.GOLD;ctx.font='bold 28px Helvetica, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillText(perfect?'Perfect! 🎁':'Merry Christmas!',W/2,H/2-12);
+    ctx.fillStyle=C.GREEN;ctx.font='bold 12px Helvetica, sans-serif';
+    ctx.fillText(perfect?'Press ↻ or R for the next level':`${state.total-state.got} gifts missed · press R to retry`,W/2,H/2+22);
+  }
+}
+
+/* ---------- loop ---------- */
+function loop(ts){
+  const dt=Math.min(.1,(ts-(state.last||ts))/1000);state.last=ts;
+  if(state.status==='playing'){state.elapsed=(performance.now()-state.start)/1000;$('time').textContent=state.elapsed.toFixed(1)}
+  const all=state.got===state.total&&state.total>0;
+  state.nose=(state.nose+dt*(state.status==='won'?6:all?5:1.5+proximity()*7))%1;
+  updateParticles(dt);draw();requestAnimationFrame(loop);
+}
+
+/* ---------- input ---------- */
+function nextLevel(){if(state.status==='won'){AudioFX.level();startLevel(state.level+1)}else startLevel(state.level)}
+window.addEventListener('keydown',e=>{
+  const k=e.key,mv={ArrowUp:[0,-1],w:[0,-1],W:[0,-1],ArrowDown:[0,1],s:[0,1],S:[0,1],ArrowLeft:[-1,0],a:[-1,0],A:[-1,0],ArrowRight:[1,0],d:[1,0],D:[1,0]}[k];
+  if(mv){e.preventDefault();tryMove(mv[0],mv[1])}
+  else if(k==='r'||k==='R')nextLevel();
+  else if(k==='Escape'){state.muted=!state.muted;setMsg(state.muted?'🔇 Sound off (Esc to unmute)':'🔊 Sound on','info')}
+});
+document.querySelectorAll('.dbtn').forEach(b=>b.addEventListener('click',e=>{
+  e.preventDefault();const d=b.dataset.dir;
+  if(d==='up')tryMove(0,-1);else if(d==='down')tryMove(0,1);else if(d==='left')tryMove(-1,0);else if(d==='right')tryMove(1,0);else nextLevel();
+}));
+let drag=null;
+canvas.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,t:performance.now()}});
+canvas.addEventListener('pointerup',e=>{
+  if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y,dt=performance.now()-drag.t;drag=null;
+  if(dt>700||(Math.abs(dx)<18&&Math.abs(dy)<18))return;
+  if(Math.abs(dx)>Math.abs(dy))tryMove(dx>0?1:-1,0);else tryMove(0,dy>0?1:-1);
+});
+
+startLevel(1);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
